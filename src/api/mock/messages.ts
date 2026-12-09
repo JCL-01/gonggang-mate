@@ -37,7 +37,39 @@ export async function sendMessage(roomId: string, body: string): Promise<Message
   const message: Message = { id: newId('m'), room_id: roomId, sender_id: meId, type: 'text', body: text, payload: null, sender_deleted: false, created_at: nowIso() };
   db.messages.push(message);
   emitMessage(message);
+  scheduleDemoReply(roomId, meId);
   return copy(toItem(message, meId));
+}
+
+/**
+ * 시연용 답장: 내가 메시지를 보내면 1.5초 뒤 방에 먼저 들어와 있던 메이트가 짧게 답한다 (데모 모드에서만).
+ * 실시간 채팅을 혼자서도 보여 줄 수 있게 하려는 것. 같은 방에서 답장 문구를 차례로 돌려 쓴다
+ */
+const DEMO_REPLIES = ['좋아요! 그 시간 괜찮아요 😊', '네, 학생식당 앞에서 봬요!', '좋습니다 ㅎㅎ 이따 봬요'];
+const demoReplyCount = new Map<string, number>();
+
+function scheduleDemoReply(roomId: string, meId: string) {
+  const mate = db.members
+    .filter((m) => m.room_id === roomId && m.user_id !== meId)
+    .sort((a, b) => a.joined_at.localeCompare(b.joined_at))[0];
+  if (!mate) return;
+  const count = demoReplyCount.get(roomId) ?? 0;
+  demoReplyCount.set(roomId, count + 1);
+  setTimeout(() => {
+    if (!db.members.some((m) => m.room_id === roomId && m.user_id === mate.user_id)) return;
+    const reply: Message = {
+      id: newId('m'),
+      room_id: roomId,
+      sender_id: mate.user_id,
+      type: 'text',
+      body: DEMO_REPLIES[count % DEMO_REPLIES.length],
+      payload: null,
+      sender_deleted: false,
+      created_at: nowIso(),
+    };
+    db.messages.push(reply);
+    emitMessage(reply);
+  }, 1500);
 }
 
 /**

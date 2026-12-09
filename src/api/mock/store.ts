@@ -2,8 +2,9 @@
  * 가짜 데이터 저장소 (메모리)
  * 앱을 새로고침하면 처음 상태로 돌아간다. Supabase 연결이 끝나면 이 폴더는 지운다.
  *
- * 테스트 계정: me@cau.ac.kr / password1 (처음부터 로그인된 상태)
+ * 테스트 계정: 이주찬 me@cau.ac.kr / password1 (처음부터 로그인된 상태)
  * 인증 코드: 123456
+ * 시연 영상용으로 짰다: 게시글·공강은 앱을 켠 날 기준으로 만들어진다 (demoSchedule). 흐름은 src/api/README.md
  */
 import type {
   Appointment,
@@ -15,13 +16,16 @@ import type {
   GameRun,
   JoinRequest,
   Message,
-  Place,
   Post,
   Review,
+  ReviewItemKey,
   TimeRange,
   User,
+  Weekday,
 } from '@/types/db';
-import { nextOccurrence, rangesToSlots } from '@/lib/time';
+import { SEED_PLACES } from '@/api/mock/placesData';
+import { DAY_END, WEEKDAY_COUNT } from '@/constants/config';
+import { kstMinutesOfDay, kstWeekday, minutesToTime, nextOccurrence, rangesToSlots, timeToMinutes } from '@/lib/time';
 
 export const ME_ID = 'u-me';
 
@@ -88,41 +92,78 @@ function minutesFromNow(min: number): string {
   return new Date(Date.now() + min * 60_000).toISOString();
 }
 
+/**
+ * 시연용 시간표: 녹화하는 날 기준으로 '오늘' 내 공강과 게시글이 겹치게 만든다.
+ * 오늘이 평일이고 지금부터 1시간 뒤 ~ 3시간이 21시 안에 들어가면 오늘, 아니면 다음 평일 12:00부터.
+ * (평일 오후 5시 전에 앱을 켜면 '오늘의 공강'과 오늘 게시글로 시연할 수 있다)
+ */
+function demoSchedule(now: Date = new Date()): { weekday: Weekday; at: (offsetMinutes: number) => string; isToday: boolean } {
+  const today = kstWeekday(now);
+  const base = Math.max(timeToMinutes('10:00'), Math.ceil((kstMinutesOfDay(now.toISOString()) + 60) / 30) * 30);
+  const isToday = today < WEEKDAY_COUNT && base + 180 <= timeToMinutes(DAY_END);
+  const weekday = (isToday ? today : today >= WEEKDAY_COUNT - 1 ? 0 : today + 1) as Weekday;
+  const start = isToday ? base : timeToMinutes('12:00');
+  return { weekday, at: (offset) => minutesToTime(start + offset), isToday };
+}
+
+/** 받은 후기 (대표 후기 상위 3개가 보이게). 누가 남겼는지는 화면에 나오지 않는다 */
+function review(targetId: string, reviewerId: string, items: ReviewItemKey[]): Review {
+  return {
+    id: newId('rv'),
+    appointment_id: 'a-history',
+    reviewer_id: reviewerId,
+    target_id: targetId,
+    created_at: createdAt,
+    communication: items.includes('communication'),
+    on_time: items.includes('on_time'),
+    kind_manner: items.includes('kind_manner'),
+    ice_breaker: items.includes('ice_breaker'),
+    meet_again: items.includes('meet_again'),
+  };
+}
+
 function seed() {
+  // 시연용 사용자: 나(이주찬) + 메이트 5명
   const users = [
-    { ...user(ME_ID, '공강요정', 'female', '같이 밥 먹어요', 3), email: 'me@cau.ac.kr' },
-    user('u-1', '초밥러버', 'male', '초밥이면 어디든', 5),
-    user('u-2', '밥심', 'female', '혼밥은 이제 그만', 2),
-    user('u-3', '산책러', 'male', '캠퍼스 한 바퀴 좋아해요', 0),
+    { ...user(ME_ID, '이주찬', 'male', '같이 밥 먹을 메이트 찾아요', 3), email: 'me@cau.ac.kr' },
+    user('u-1', '신정훈', 'male', '초밥이면 어디든 좋아요', 5),
+    user('u-2', '유연서', 'female', '혼밥은 이제 그만!', 4),
+    user('u-3', '이서윤', 'female', '공강엔 무조건 맛집 탐방', 2),
+    user('u-4', '김수린', 'female', '카페에서 과제하는 걸 좋아해요', 3),
+    user('u-5', '최동현', 'male', '밥 먹고 캠퍼스 산책 좋아해요', 1),
   ];
 
+  const day = demoSchedule();
+  const otherDay = ((day.weekday + 2) % WEEKDAY_COUNT) as Weekday;
   const slots = [
-    // 내 공강: 월 12:00-14:00, 수 10:00-12:00
+    // 내 공강: 시연하는 날 3시간 + 다른 요일 하나
     ...freeSlots(ME_ID, [
-      { weekday: 0, start: '12:00', end: '14:00' },
-      { weekday: 2, start: '10:00', end: '12:00' },
+      { weekday: day.weekday, start: day.at(0), end: day.at(180) },
+      { weekday: otherDay, start: '13:00', end: '15:00' },
     ]),
-    ...freeSlots('u-1', [{ weekday: 0, start: '12:00', end: '13:00' }]),
-    ...freeSlots('u-2', [{ weekday: 2, start: '10:00', end: '13:00' }]),
+    ...freeSlots('u-1', [{ weekday: day.weekday, start: day.at(0), end: day.at(60) }]),
+    ...freeSlots('u-2', [{ weekday: day.weekday, start: day.at(0), end: day.at(120) }]),
   ];
 
+  // 게시글: 모두 시연하는 날, 내 공강과 30분 이상 겹친다 (네 카테고리 모두 글이 보인다)
+  const at = (minutesAgo: number) => minutesFromNow(-minutesAgo);
   const posts: Post[] = [
-    post('p-1', 'u-1', 'meal', '초밥 먹을 사람', '정문 앞 초밥집 가실 분! 1인 1만원 정도', { weekday: 0, start: '12:00', end: '13:00' }),
-    post('p-2', 'u-2', 'cafe', '카페에서 과제해요', '조용한 카페에서 각자 과제해요', { weekday: 2, start: '11:00', end: '12:30' }),
-    post('p-3', 'u-3', 'walk', '캠퍼스 산책', '소화시킬 겸 한 바퀴', { weekday: 0, start: '13:30', end: '14:30' }),
-    post('p-4', 'u-3', 'study', '도서관 같이 공부', '시험 기간이라 같이 집중해요', { weekday: 1, start: '15:00', end: '16:00' }), // 내 공강과 안 겹침 → 안 보임
-    post('p-5', ME_ID, 'meal', '학식 같이 먹어요', '학생식당에서 가볍게', { weekday: 2, start: '10:00', end: '11:00' }),
+    { ...post('p-1', 'u-1', 'meal', '점심 초밥 드실 분', '정문 앞 기꾸스시 가실 분! 1인 1만 원 정도예요', { weekday: day.weekday, start: day.at(0), end: day.at(60) }), created_at: at(5) },
+    { ...post('p-2', 'u-4', 'cafe', '카페에서 같이 과제해요', '조용한 카페에서 각자 과제하다가 수다도 조금 떨어요', { weekday: day.weekday, start: day.at(60), end: day.at(150) }), created_at: at(20) },
+    { ...post('p-3', 'u-5', 'walk', '밥 먹고 캠퍼스 한 바퀴', '소화시킬 겸 가볍게 걸어요', { weekday: day.weekday, start: day.at(90), end: day.at(150) }), created_at: at(25) },
+    { ...post('p-4', 'u-3', 'study', '도서관에서 같이 공부해요', '시험 기간이라 같이 집중해요. 중간에 커피 한 잔', { weekday: day.weekday, start: day.at(120), end: day.at(180) }), created_at: at(30) },
+    { ...post('p-5', ME_ID, 'meal', '학식 같이 먹어요', '학생식당에서 가볍게 먹어요. 혼밥 탈출!', { weekday: day.weekday, start: day.at(30), end: day.at(90) }), created_at: at(40) },
   ];
-  // 지난 약속용 게시물
+  // 지난 약속용 게시물 (3일 전 최동현과 카페 → 약속카드에서 '완료 및 후기')
   const pastPost: Post = {
-    ...post('p-old', 'u-1', 'cafe', '지난주 카페 모임', '지난 약속', { weekday: 0, start: '12:00', end: '13:00' }),
+    ...post('p-old', 'u-5', 'cafe', '공강에 카페 모임', '지난 약속', { weekday: 0, start: '12:00', end: '13:00' }),
     start_at: minutesFromNow(-60 * 24 * 3),
     end_at: minutesFromNow(-60 * 24 * 3 + 60),
     status: 'confirmed',
   };
-  // 다가오는 약속용 게시물 (확정됨 → 매칭 목록에는 안 보임)
+  // 다가오는 약속용 게시물 (내일 유연서와 덮밥 → 확정됨이라 매칭 목록에는 안 보임)
   const upcomingPost: Post = {
-    ...post('p-up', 'u-2', 'meal', '덮밥 먹으러 가요', '1인석 덮밥집', { weekday: 2, start: '11:00', end: '12:00' }),
+    ...post('p-up', 'u-2', 'meal', '덮밥 먹으러 가요', '상도덮밥 1인석', { weekday: ((kstWeekday() + 1) % 7) as Weekday, start: '12:00', end: '13:00' }),
     status: 'confirmed',
   };
   posts.push(pastPost, upcomingPost);
@@ -133,58 +174,67 @@ function seed() {
     post_id: p.id,
     host_id: p.author_id,
     direct_key: null,
-    created_at: createdAt,
+    created_at: p.created_at,
   }));
 
   const members: ChatMember[] = [
     ...rooms.map((r) => ({ room_id: r.id, user_id: r.host_id, joined_at: createdAt, last_read_message_id: null })),
-    { room_id: 'r-1', user_id: 'u-2', joined_at: createdAt, last_read_message_id: null },
-    { room_id: 'r-5', user_id: 'u-2', joined_at: createdAt, last_read_message_id: null },
+    // 내 글(학식) 방에 유연서가 들어와 있다
+    { room_id: 'r-5', user_id: 'u-2', joined_at: at(30), last_read_message_id: null },
     { room_id: 'r-old', user_id: ME_ID, joined_at: createdAt, last_read_message_id: null },
     { room_id: 'r-up', user_id: ME_ID, joined_at: createdAt, last_read_message_id: null },
   ];
 
   const joinRequests: JoinRequest[] = [
-    // 내 방(r-5)에 산책러가 채팅 요청을 보낸 상태 → 방장인 내가 수락/거절
-    { id: 'jr-1', room_id: 'r-5', requester_id: 'u-3', status: 'pending', created_at: createdAt, decided_at: null },
-    // 내가 카페 글(r-2)에 요청을 보낸 상태
-    { id: 'jr-2', room_id: 'r-2', requester_id: ME_ID, status: 'pending', created_at: createdAt, decided_at: null },
+    // 내 방(r-5)에 이서윤이 채팅 요청을 보낸 상태 → 방장인 내가 수락 (수락하면 3명이라 미니게임 추첨 가능)
+    { id: 'jr-1', room_id: 'r-5', requester_id: 'u-3', status: 'pending', created_at: at(10), decided_at: null },
   ];
 
   const messages: Message[] = [
-    { id: 'm-1', room_id: 'r-5', sender_id: null, type: 'system', body: '밥심님이 채팅방에 들어왔어요', payload: null, sender_deleted: false, created_at: minutesFromNow(-30) },
-    { id: 'm-2', room_id: 'r-5', sender_id: 'u-2', type: 'text', body: '안녕하세요! 수요일 10시 괜찮아요', payload: null, sender_deleted: false, created_at: minutesFromNow(-29) },
-    { id: 'm-3', room_id: 'r-5', sender_id: ME_ID, type: 'text', body: '좋아요 학생식당 앞에서 봬요', payload: null, sender_deleted: false, created_at: minutesFromNow(-28) },
-    // 탈퇴한 사람의 메시지 (11/6 결정 7번): 보낸 사람이 지워져 sender_id가 null, sender_deleted가 true
-    { id: 'm-3b', room_id: 'r-5', sender_id: null, type: 'text', body: '저도 같이 가도 될까요?', payload: null, sender_deleted: true, created_at: minutesFromNow(-27) },
-    { id: 'm-4', room_id: 'r-up', sender_id: null, type: 'system', body: '약속이 확정되었어요', payload: null, sender_deleted: false, created_at: minutesFromNow(-10) },
-    { id: 'm-5', room_id: 'r-up', sender_id: 'u-2', type: 'text', body: '정문에서 만나요!', payload: null, sender_deleted: false, created_at: minutesFromNow(-5) },
+    { id: 'm-1', room_id: 'r-5', sender_id: null, type: 'system', body: '유연서님이 채팅방에 들어왔어요', payload: null, sender_deleted: false, created_at: at(30) },
+    { id: 'm-2', room_id: 'r-5', sender_id: 'u-2', type: 'text', body: '안녕하세요! 학식 좋아요 😊', payload: null, sender_deleted: false, created_at: at(29) },
+    { id: 'm-3', room_id: 'r-5', sender_id: ME_ID, type: 'text', body: '반가워요! 한두 명 더 모이면 같이 가요', payload: null, sender_deleted: false, created_at: at(28) },
+    { id: 'm-4', room_id: 'r-up', sender_id: null, type: 'system', body: '약속이 확정되었어요', payload: null, sender_deleted: false, created_at: at(120) },
+    { id: 'm-5', room_id: 'r-up', sender_id: 'u-2', type: 'text', body: '내일 정문에서 만나요!', payload: null, sender_deleted: false, created_at: at(115) },
+    { id: 'm-6', room_id: 'r-old', sender_id: null, type: 'system', body: '약속 시간이 끝났어요. 약속카드의 \'완료 및 후기\'에서 후기를 남겨 주세요', payload: null, sender_deleted: false, created_at: minutesFromNow(-60 * 24 * 3 + 65) },
   ];
 
   const appointments: Appointment[] = [
-    { id: 'a-up', room_id: 'r-up', post_id: 'p-up', start_at: upcomingPost.start_at, end_at: upcomingPost.end_at, place: '정문 앞 덮밥집', activity: '식사 · 덮밥 먹으러 가요', status: 'confirmed', created_by: 'u-2', created_at: createdAt },
-    { id: 'a-old', room_id: 'r-old', post_id: 'p-old', start_at: pastPost.start_at, end_at: pastPost.end_at, place: '정문 근처 카페', activity: '카페 · 지난주 카페 모임', status: 'confirmed', created_by: 'u-1', created_at: createdAt },
+    { id: 'a-up', room_id: 'r-up', post_id: 'p-up', start_at: upcomingPost.start_at, end_at: upcomingPost.end_at, place: '상도덮밥', activity: '식사 · 덮밥 먹으러 가요', status: 'confirmed', created_by: 'u-2', created_at: createdAt },
+    { id: 'a-old', room_id: 'r-old', post_id: 'p-old', start_at: pastPost.start_at, end_at: pastPost.end_at, place: '정문 근처 카페', activity: '카페 · 공강에 카페 모임', status: 'done', created_by: 'u-5', created_at: createdAt },
   ];
 
   const appointmentMembers: AppointmentMember[] = [
     { appointment_id: 'a-up', user_id: 'u-2', notified_at: null, seen_at: null, canceled_at: null },
     { appointment_id: 'a-up', user_id: ME_ID, notified_at: null, seen_at: null, canceled_at: null },
-    { appointment_id: 'a-old', user_id: 'u-1', notified_at: null, seen_at: createdAt, canceled_at: null },
+    { appointment_id: 'a-old', user_id: 'u-5', notified_at: null, seen_at: createdAt, canceled_at: null },
     { appointment_id: 'a-old', user_id: ME_ID, notified_at: null, seen_at: createdAt, canceled_at: null },
   ];
 
-  const places: Place[] = [
-    { id: 'pl-1', category: 'meal', name: '학생식당', address: '서울 동작구 흑석로 84 (교내)', lat: 37.5052, lng: 126.9571, naver_map_url: 'https://map.naver.com', is_active: true },
-    { id: 'pl-2', category: 'meal', name: '예시 덮밥집 (1인석)', address: '정문 앞', lat: 37.5065, lng: 126.958, naver_map_url: 'https://map.naver.com', is_active: true },
-    { id: 'pl-4', category: 'entertainment', name: '예시 코인노래방', address: '정문 앞', lat: 37.5062, lng: 126.959, naver_map_url: 'https://map.naver.com', is_active: true },
-    { id: 'pl-3', category: 'cafe', name: '예시 카페 (콘센트 많음)', address: '정문 앞', lat: 37.5068, lng: 126.9585, naver_map_url: 'https://map.naver.com', is_active: true },
+  // 메이트 정보에 하트·대표 후기가 보이게 받은 후기를 넣어 둔다
+  const reviews: Review[] = [
+    review('u-2', 'u-1', ['communication', 'kind_manner', 'meet_again']),
+    review('u-2', 'u-3', ['communication', 'kind_manner', 'on_time', 'meet_again']),
+    review('u-2', 'u-4', ['communication', 'ice_breaker', 'kind_manner']),
+    review('u-2', 'u-5', ['communication', 'on_time']),
+    review('u-1', 'u-2', ['ice_breaker', 'meet_again', 'communication']),
+    review('u-1', 'u-4', ['ice_breaker', 'meet_again', 'kind_manner']),
+    review('u-1', 'u-3', ['ice_breaker', 'on_time']),
+    review('u-3', 'u-2', ['kind_manner', 'on_time', 'communication']),
+    review('u-3', 'u-1', ['kind_manner', 'meet_again']),
+    review('u-4', 'u-2', ['on_time', 'kind_manner', 'communication']),
+    review('u-4', 'u-5', ['on_time', 'meet_again']),
+    review('u-5', 'u-4', ['kind_manner', 'on_time', 'meet_again']),
+    review(ME_ID, 'u-2', ['communication', 'kind_manner', 'meet_again']),
+    review(ME_ID, 'u-1', ['communication', 'on_time', 'ice_breaker']),
+    review(ME_ID, 'u-4', ['kind_manner', 'meet_again']),
   ];
 
   return {
     users,
     session: { userId: ME_ID as string | null },
-    // 마지막 활동 시각(ms). 초밥러버·밥심은 지금 활동 중, 산책러는 오래전
-    activeAt: { [ME_ID]: Date.now(), 'u-1': Date.now(), 'u-2': Date.now(), 'u-3': Date.now() - 60 * 60_000 } as Record<string, number>,
+    // 마지막 활동 시각(ms). 최동현만 오래전, 나머지는 지금 활동 중
+    activeAt: { [ME_ID]: Date.now(), 'u-1': Date.now(), 'u-2': Date.now(), 'u-3': Date.now(), 'u-4': Date.now(), 'u-5': Date.now() - 60 * 60_000 } as Record<string, number>,
     pendingEmailCodes: new Map<string, string>(),
     verifiedEmails: new Set<string>(),
     freeSlots: slots,
@@ -195,9 +245,9 @@ function seed() {
     messages,
     appointments,
     appointmentMembers,
-    reviews: [] as Review[],
+    reviews,
     blocks: [] as Block[],
-    places,
+    places: SEED_PLACES,
     gameRuns: [] as GameRun[],
   };
 }

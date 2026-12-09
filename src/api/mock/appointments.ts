@@ -121,7 +121,7 @@ function toItem(a: Appointment, meId: string): AppointmentItem {
     is_host: room.host_id === meId,
     can_cancel: a.status === 'confirmed' && new Date(a.start_at).getTime() > Date.now(),
     can_reschedule: a.status === 'confirmed' && new Date(a.start_at).getTime() > Date.now() && room.host_id === meId,
-    can_complete: a.status === 'confirmed' && new Date(a.start_at).getTime() <= Date.now(),
+    can_complete: (a.status === 'confirmed' || a.status === 'done') && new Date(a.start_at).getTime() <= Date.now(),
     review_done: others.every((id) => reviewed.includes(id)),
   };
 }

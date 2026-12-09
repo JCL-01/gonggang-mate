@@ -38,7 +38,9 @@ export async function getMateInfo(userId: string): Promise<MateInfo> {
   const review_counts = Object.fromEntries(
     REVIEW_ITEMS.map(({ key }) => [key, received.filter((r) => r[key]).length]),
   ) as Record<ReviewItemKey, number>;
-  const meet_count = db.appointmentMembers.filter(
+  // 끝난 약속 수 + 시연용으로 넣어 둔 지난 후기 수 (후기는 만남 뒤에만 쓰므로 만남 1회로 센다)
+  const pastReviewMeets = received.filter((r) => r.appointment_id === 'a-history').length;
+  const meet_count = pastReviewMeets + db.appointmentMembers.filter(
     (m) =>
       m.user_id === userId &&
       !m.canceled_at &&
