@@ -95,7 +95,7 @@ function minutesFromNow(min: number): string {
 /**
  * 시연용 시간표: 녹화하는 날 기준으로 '오늘' 내 공강과 게시글이 겹치게 만든다.
  * 오늘이 평일이고 지금부터 1시간 뒤 ~ 3시간이 21시 안에 들어가면 오늘, 아니면 다음 평일 12:00부터.
- * (평일 오후 5시 전에 앱을 켜면 '오늘의 공강'과 오늘 게시글로 시연할 수 있다)
+ * 다음 평일로 가는 경우(평일 저녁 등)에도 홈의 '오늘의 공강'은 보이게 오늘 공강을 따로 넣는다 (seed)
  */
 function demoSchedule(now: Date = new Date()): { weekday: Weekday; at: (offsetMinutes: number) => string; isToday: boolean } {
   const today = kstWeekday(now);
@@ -134,12 +134,16 @@ function seed() {
   ];
 
   const day = demoSchedule();
+  const today = kstWeekday();
+  // 저녁 늦게 켜서 게시글이 다음 평일로 가도, 홈의 '오늘의 공강'이 비지 않게 오늘(평일이면) 공강도 넣는다
+  const todayRange: TimeRange[] = !day.isToday && today < WEEKDAY_COUNT ? [{ weekday: today, start: '12:00', end: '15:00' }] : [];
   const otherDay = ((day.weekday + 2) % WEEKDAY_COUNT) as Weekday;
   const slots = [
-    // 내 공강: 시연하는 날 3시간 + 다른 요일 하나
+    // 내 공강: 시연하는 날 3시간 + (필요하면 오늘) + 다른 요일 하나
     ...freeSlots(ME_ID, [
       { weekday: day.weekday, start: day.at(0), end: day.at(180) },
-      { weekday: otherDay, start: '13:00', end: '15:00' },
+      ...todayRange,
+      ...(otherDay !== today || day.isToday ? [{ weekday: otherDay, start: '13:00', end: '15:00' }] : []),
     ]),
     ...freeSlots('u-1', [{ weekday: day.weekday, start: day.at(0), end: day.at(60) }]),
     ...freeSlots('u-2', [{ weekday: day.weekday, start: day.at(0), end: day.at(120) }]),
